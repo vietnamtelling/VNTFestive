@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Múa Lễ Hội Ấm Áp - WebAR</title>
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: sans-serif; }
+    #sparkles { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; mix-blend-mode: screen; }
+    #ui { position: fixed; bottom: 18px; left: 0; right: 0; z-index: 999; text-align: center; }
+    #status {
+      display: inline-block; background: rgba(0,0,0,.65); color: #fff;
+      padding: 8px 16px; border-radius: 20px; font-size: 14px; margin-bottom: 10px; max-width: 88%;
+    }
+    .btn {
+      padding: 12px 22px; border: none; border-radius: 30px; margin: 0 4px;
+      background: #ff3b30; color: #fff; font-size: 16px; font-weight: bold;
+      box-shadow: 0 4px 14px rgba(0,0,0,.35);
+    }
+    .btn.alt { background: rgba(0,0,0,.7); }
+    #actions { display: none; }
+    #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 1000; transition: opacity .35s; }
+  </style>
+</head>
+<body>
+  <canvas id="sparkles"></canvas>
+  <div id="flash"></div>
+
+  <div id="ui">
+    <div id="status">Bấm Bắt đầu, sau đó hướng camera vào Logo</div><br>
+    <button id="startBtn" class="btn">Bấm để bắt đầu</button>
+    <span id="actions">
+      <button id="photoBtn" class="btn">Chụp ảnh</button>
+      <button id="resetBtn" class="btn alt">Quét lại</button>
+    </span>
+  </div>
+
+  <a-scene id="scene"
+           mindar-image="imageTargetSrc: ./logo.mind; maxTrack: 1; uiScanning: yes; uiLoading: yes;"
+           color-space="sRGB" renderer="alpha: true, antialias: true, preserveDrawingBuffer: true"
+           vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+    <a-assets>
+      <video id="lehoiVideo" src="./mua_le_hoi_ar.mp4" loop muted playsinline
+             webkit-playsinline preload="auto" crossorigin="anonymous"></video>
+      <!-- Tùy chọn nhạc: bỏ comment và đặt file nhac_le_hoi.mp3 cùng thư mục -->
+      <!-- <audio id="lehoiAudio" src="./nhac_le_hoi.mp3" loop preload="auto"></audio> -->
+    </a-assets>
+
+    <a-camera id="cam" position="0 0 0" look-controls="enabled: false">
+      <!-- Giai đoạn 2: video giữ cố định trước camera, không phụ thuộc Logo -->
+      <a-plane id="worldPlane" src="#lehoiVideo" width="1.4" height="1.4" position="0 0 -2.2" visible="false"
+        material="transparent: true; blending: additive; depthWrite: false; side: double"
+        animation__float="property: position; from: 0 -0.03 -2.2; to: 0 0.03 -2.2; dur: 1800; dir: alternate; loop: true; easing: easeInOutSine"
+        animation__in="property: scale; from: 0.2 0.2 0.2; to: 1 1 1; dur: 800; easing: easeOutBack; startEvents: lock">
+      </a-plane>
+    </a-camera>
+
+    <!-- Giai đoạn 1: video bám theo Logo -->
+    <a-entity id="targetEntity" mindar-image-target="targetIndex: 0">
+      <a-plane id="logoPlane" src="#lehoiVideo" width="1.4" height="1.4" position="0 0.2 0.01"
+        material="transparent: true; blending: additive; depthWrite: false; side: double"
+        animation="property: scale; from: 0.2 0.2 0.2; to: 1 1 1; dur: 800; easing: easeOutBack; startEvents: appear">
+      </a-plane>
+    </a-entity>
+  </a-scene>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const video = $('lehoiVideo'), audio = $('lehoiAudio');
+    const startBtn = $('startBtn'), actions = $('actions'), statusEl = $('status');
+    const targetEntity = $('targetEntity'), logoPlane = $('logoPlane'), worldPlane = $('worldPlane');
+    const scene = $('scene');
+    let started = false, locked = false, lockTimer = null, sparkleOn = false;
+
+    function setStatus(t) { statusEl.innerText = t; }
+
+    startBtn.addEventListener('click', () => {
+      started = true;
+      startBtn.style.display = 'none';
+      setStatus('Bước 1: Hướng camera vào Logo để mở Lễ Hội');
+      // Mở khóa phát video/nhạc trên iPhone
+      video.play().then(() => video.pause()).catch(() => {});
+      if (audio) audio.load();
+    });
+
+    function playAll() {
+      video.play().catch(() => {});
+      if (audio) audio.play().catch(() => {});
+    }
+
+    targetEntity.addEventListener('targetFound', () => {
+      if (!started || locked) return;
+      playAll();
+      logoPlane.emit('appear');
+      sparkleOn = true;
+      setStatus('Đã thấy Logo! Giữ yên 2 giây để khóa Lễ Hội...');
+      clearTimeout(lockTimer);
+      lockTimer = setTimeout(lockToScreen, 1800);
+    });
+
+    targetEntity.addEventListener('targetLost', () => {
+      if (locked) return;
+      // Chưa kịp khóa mà mất Logo: hủy, chờ quét lại
+      clearTimeout(lockTimer);
+      video.pause(); if (audio) audio.pause();
+      sparkleOn = false;
+      if (started) setStatus('Bước 1: Hướng camera vào Logo để mở Lễ Hội');
+    });
+
+    function lockToScreen() {
+      if (locked) return;
+      locked = true;
+      logoPlane.setAttribute('visible', false);
+      worldPlane.setAttribute('visible', true);
+      worldPlane.emit('lock');
+      playAll();
+      actions.style.display = 'inline';
+      setStatus('Lễ Hội đã khóa! Di chuyển điện thoại thoải mái');
+    }
+
+    $('resetBtn').addEventListener('click', () => {
+      locked = false;
+      worldPlane.setAttribute('visible', false);
+      logoPlane.setAttribute('visible', true);
+      video.pause(); if (audio) audio.pause();
+      sparkleOn = false;
+      actions.style.display = 'none';
+      setStatus('Bước 1: Hướng camera vào Logo để mở Lễ Hội');
+    });
+
+    /* ---------- Hiệu ứng lấp lánh + pháo giấy vàng ---------- */
+    const sc = $('sparkles'), sctx = sc.getContext('2d');
+    function resizeSparkle() { sc.width = innerWidth; sc.height = innerHeight; }
+    resizeSparkle(); addEventListener('resize', resizeSparkle);
+    const parts = [];
+    const COLORS = ['#ffd54a', '#ffb300', '#fff3b0', '#ff5a4d', '#ffffff'];
+    function spawn() {
+      parts.push({
+        x: Math.random() * sc.width, y: -10,
+        vx: (Math.random() - .5) * .6, vy: .6 + Math.random() * 1.2,
+        r: 1.5 + Math.random() * 3, c: COLORS[(Math.random() * COLORS.length) | 0],
+        tw: Math.random() * Math.PI * 2, shape: Math.random() < .5 ? 'star' : 'dot'
+      });
+    }
+    function drawStar(x, y, r) {
+      sctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4, rr = i % 2 ? r * .35 : r * 1.8;
+        sctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+      }
+      sctx.closePath(); sctx.fill();
+    }
+    function loop() {
+      sctx.clearRect(0, 0, sc.width, sc.height);
+      if (sparkleOn && started && parts.length < 90 && Math.random() < .5) spawn();
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.x += p.vx; p.y += p.vy; p.tw += .15;
+        sctx.globalAlpha = .5 + .5 * Math.sin(p.tw);
+        sctx.fillStyle = p.c;
+        if (p.shape === 'star') drawStar(p.x, p.y, p.r); else { sctx.beginPath(); sctx.arc(p.x, p.y, p.r, 0, 7); sctx.fill(); }
+        if (p.y > sc.height + 10) parts.splice(i, 1);
+      }
+      sctx.globalAlpha = 1;
+      requestAnimationFrame(loop);
+    }
+    loop();
+
+    /* ---------- Chụp ảnh: camera + AR + lấp lánh ---------- */
+    $('photoBtn').addEventListener('click', () => {
+      const glCanvas = scene.canvas;
+      const camVideo = [...document.querySelectorAll('video')].find(v => v.id !== 'lehoiVideo');
+      const out = document.createElement('canvas');
+      out.width = glCanvas.width; out.height = glCanvas.height;
+      const ctx = out.getContext('2d');
+      const cr = glCanvas.getBoundingClientRect(), s = out.width / cr.width;
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, out.width, out.height);
+      if (camVideo) {
+        const vr = camVideo.getBoundingClientRect();
+        ctx.drawImage(camVideo, (vr.left - cr.left) * s, (vr.top - cr.top) * s, vr.width * s, vr.height * s);
+      }
+      ctx.drawImage(glCanvas, 0, 0, out.width, out.height);
+      ctx.globalCompositeOperation = 'screen';
+      ctx.drawImage(sc, 0, 0, out.width, out.height);
+      const f = $('flash'); f.style.opacity = .8; setTimeout(() => f.style.opacity = 0, 120);
+      out.toBlob(b => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(b);
+        a.download = 'mua-le-hoi-am-ap.jpg';
+        document.body.appendChild(a); a.click(); a.remove();
+      }, 'image/jpeg', .92);
+    });
+  </script>
+</body>
+</html>
