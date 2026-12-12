@@ -38,11 +38,11 @@
   </div>
 
   <a-scene id="scene"
-           mindar-image="imageTargetSrc: ./logo.mind; maxTrack: 1; uiScanning: yes; uiLoading: yes;"
+           mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; warmupTolerance: 3; missTolerance: 10; filterMinCF: 0.001; filterBeta: 1000; uiScanning: yes; uiLoading: yes;"
            color-space="sRGB" renderer="alpha: true, antialias: true, preserveDrawingBuffer: true"
            vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
     <a-assets>
-      <video id="lehoiVideo" src="./mua_le_hoi_ar.mp4" loop muted playsinline
+      <video id="lehoiVideo" src="./VNTFestive.mp4" loop muted playsinline
              webkit-playsinline preload="auto" crossorigin="anonymous"></video>
       <!-- Tùy chọn nhạc: bỏ comment và đặt file nhac_le_hoi.mp3 cùng thư mục -->
       <!-- <audio id="lehoiAudio" src="./nhac_le_hoi.mp3" loop preload="auto"></audio> -->
@@ -90,20 +90,48 @@
       if (audio) audio.play().catch(() => {});
     }
 
+    // Báo lỗi rõ ràng thay vì quay vòng mãi
+    scene.addEventListener('arReady', () => {
+      if (!started) setStatus('Bấm "Bấm để bắt đầu", sau đó hướng camera vào Logo');
+    });
+    scene.addEventListener('arError', () => {
+      setStatus('Không mở được camera hoặc không tải được file nhận diện (targets.mind). Hãy cho phép camera và tải lại trang.');
+    });
+    video.addEventListener('error', () => {
+      setStatus('Không tải được video VNTFestive.mp4. Kiểm tra tên file trên GitHub.');
+    });
+    // Khớp tỉ lệ khung hình theo đúng video (video vuông thì giữ nguyên)
+    video.addEventListener('loadedmetadata', () => {
+      if (!video.videoWidth) return;
+      const h = 1.4 * video.videoHeight / video.videoWidth;
+      logoPlane.setAttribute('height', h);
+      worldPlane.setAttribute('height', h);
+    });
+
+    // Logo làm marker có ít điểm bám nên dễ chập chờn:
+    // giữ Logo ~1 giây là khóa, và nếu đã thấy đủ lâu thì mất Logo vẫn khóa.
+    let foundAt = 0;
+    const LOCK_MS = 1000, MIN_SEEN_MS = 500;
+
     targetEntity.addEventListener('targetFound', () => {
       if (!started || locked) return;
+      foundAt = Date.now();
       playAll();
       logoPlane.emit('appear');
       sparkleOn = true;
-      setStatus('Đã thấy Logo! Giữ yên 2 giây để khóa Lễ Hội...');
+      setStatus('Đã thấy Logo! Giữ yên 1 giây để khóa Lễ Hội...');
       clearTimeout(lockTimer);
-      lockTimer = setTimeout(lockToScreen, 1800);
+      lockTimer = setTimeout(lockToScreen, LOCK_MS);
     });
 
     targetEntity.addEventListener('targetLost', () => {
       if (locked) return;
-      // Chưa kịp khóa mà mất Logo: hủy, chờ quét lại
       clearTimeout(lockTimer);
+      if (started && foundAt && Date.now() - foundAt >= MIN_SEEN_MS) {
+        lockToScreen();
+        return;
+      }
+      // Mới thấy thoáng qua: hủy, chờ quét lại
       video.pause(); if (audio) audio.pause();
       sparkleOn = false;
       if (started) setStatus('Bước 1: Hướng camera vào Logo để mở Lễ Hội');
@@ -122,6 +150,8 @@
 
     $('resetBtn').addEventListener('click', () => {
       locked = false;
+      foundAt = 0;
+      clearTimeout(lockTimer);
       worldPlane.setAttribute('visible', false);
       logoPlane.setAttribute('visible', true);
       video.pause(); if (audio) audio.pause();
